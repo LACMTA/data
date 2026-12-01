@@ -300,8 +300,10 @@ target_stops_df = pd.concat([
     scoped_stops_aligned
 ])
 
-# Remove stops that are children of INCLUDED_STOPS in the target
-# but don't exist in the pathways source (keyed on stop_id).
+# Remove stops that are children of INCLUDED_STOPS in the target but that don't
+# exist in the pathways source (keyed on stop_id). Stops that are still
+# referenced elsewhere in the target are kept (with a warning) rather than
+# removed, to preserve the feed's referential integrity.
 target_child_ids: set[str] = set(INCLUDED_STOPS)
 while True:
     children = set(
@@ -314,8 +316,62 @@ while True:
 
 source_stop_ids = set(scoped_stops_aligned.index)
 stale_stop_ids = (target_child_ids - set(INCLUDED_STOPS)) - source_stop_ids
-n_deleted = len(stale_stop_ids)
-print(f"  Removing {n_deleted} stale child stop(s) present in target but absent from pathways source.")
+
+# Collect stop_ids that are referenced by other files in the target feed.
+referenced_stop_ids: set[str] = set()
+
+target_stop_times_path = GTFS_TARGET_DIR / "stop_times.txt"
+if target_stop_times_path.exists():
+    stop_times_df = pd.read_csv(target_stop_times_path, usecols=["stop_id"], dtype=str)
+    referenced_stop_ids.update(stop_times_df["stop_id"].dropna())
+
+target_transfers_path = GTFS_TARGET_DIR / "transfers.txt"
+if target_transfers_path.exists():
+    transfers_df = pd.read_csv(target_transfers_path, dtype=str).fillna("")
+    for col in ("from_stop_id", "to_stop_id"):
+        if col in transfers_df.columns:
+            referenced_stop_ids.update(transfers_df[col])
+
+target_pathways_path = GTFS_TARGET_DIR / "pathways.txt"
+if target_pathways_path.exists() and scoped_pathways is None:
+    # The target's pathways.txt only survives the merge when the pathways
+    # source has no pathways.txt of its own, so only check it in that case.
+    target_pathways_df = pd.read_csv(target_pathways_path, dtype=str).fillna("")
+    for col in ("from_stop_id", "to_stop_id"):
+        if col in target_pathways_df.columns:
+            referenced_stop_ids.update(target_pathways_df[col])
+
+# Stale stops that are still referenced elsewhere are kept: deleting them would
+# break GTFS referential integrity (e.g. stop_times.stop_id -> stops.stop_id).
+blocked_stop_ids = stale_stop_ids & referenced_stop_ids
+stale_stop_ids -= blocked_stop_ids
+
+stop_names_by_id = target_stops_df["stop_name"].to_dict()
+
+if stale_stop_ids:
+    print(
+        f"  Removing {len(stale_stop_ids)} stale child stop(s) present in target"
+        " but absent from pathways source:"
+    )
+    for stop_id in sorted(stale_stop_ids):
+        print(f"    - {stop_id} ({stop_names_by_id[stop_id]})")
+else:
+    print("  No stale child stops to remove.")
+
+if blocked_stop_ids:
+    print(
+        f"  WARNING: keeping {len(blocked_stop_ids)} stale child stop(s) that are"
+        " still referenced elsewhere in the target (stop_times.txt,"
+        " transfers.txt, or pathways.txt) - deleting them would break the"
+        " feed's referential integrity:"
+    )
+    for stop_id in sorted(blocked_stop_ids):
+        print(f"    - {stop_id} ({stop_names_by_id[stop_id]})")
+    print(
+        "  Add these stops to the pathways source (or remove their references"
+        " in the target) before they can be dropped."
+    )
+
 target_stops_df = target_stops_df[~target_stops_df.index.isin(stale_stop_ids)]
 
 target_stops_df = target_stops_df.reset_index()
@@ -333,8 +389,9 @@ if scoped_pathways is not None:
     print(f"pathways.txt – wrote {len(scoped_pathways)} rows.")
 else:
     print(
-        """WARNING: No pathways data found in pathways source. Are you sure you provided the right file?"""
-    )  # noqa: E501
+        "WARNING: No pathways data found in pathways source."
+        " Are you sure you provided the right file?"
+    )
 
 # --- levels.txt ---
 

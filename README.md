@@ -160,6 +160,8 @@ Merges GTFS pathways data (`pathways.txt`, `levels.txt`, and related stops from 
 uv run poe merge-rail-pathways --pathways-source <source> --gtfs-target <target>
 ```
 
+For the stations in `included_stops`, the pathways source is treated as the source of truth for the entire stop hierarchy (the station plus all of its descendant platforms, entrances, nodes, and boarding areas), not just for the pathway rows: the target's copies of those stops are overwritten with the source's, and any descendant stop that exists in the target but is absent from the pathways source is removed and logged by `stop_id`. As a safeguard, stale stops that are still referenced elsewhere in the target (`stop_times.txt`, `transfers.txt`, or a `pathways.txt` that survives the merge) are kept with a warning instead of being removed, since deleting them would break the feed's referential integrity.
+
 ### `manual-rail-pathways-import`
 
 Use this to import a fresh set of pathways data from a local file into the current rail feed. This is a preset of `merge-rail-pathways` that uses the current rail feed as the target (`--gtfs-target current`) and prompts for the pathways source zip (`--pathways-source prompt`).

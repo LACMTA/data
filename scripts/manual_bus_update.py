@@ -98,7 +98,10 @@ if "start_date" not in calendar_df.columns or "end_date" not in calendar_df.colu
 feed_start_date = calendar_df["start_date"].min()
 feed_end_date = calendar_df["end_date"].max()
 
-print(f"    Derived from calendar.txt: feed_start_date = {feed_start_date}, feed_end_date = {feed_end_date}")
+print(
+    f"    Derived from calendar.txt: feed_start_date = {feed_start_date},"
+    f" feed_end_date = {feed_end_date}"
+)
 
 df = pd.read_csv(working_feed_info, dtype=str)
 
