@@ -20,6 +20,11 @@ Usage:
   gitlab   Fetch the rail GTFS zip from the GitLab URL in gtfs-config.toml and use it as the
            GTFS to merge pathways data into.
   prompt   Prompt for a path to a .zip archive of GTFS to merge pathways data onto.
+
+The merge only carries pathways for stations listed in [pathways] included_stops in
+gtfs-config.toml. When the pathways source contains pathways for stations that are not
+on that list, the script ends by printing a red warning that enumerates the skipped
+station ids.
 """
 
 import argparse
@@ -48,6 +53,9 @@ CURRENT_RAIL_DIR = UNZIPPED_DIR / "current" / "gtfs_rail"
 PATHWAYS_SOURCE_DIR = TEMP_DIR / "pathways-source"
 GTFS_TARGET_DIR = TEMP_DIR / "pathways-target"
 GITLAB_RAIL_DIR = TEMP_DIR / "gitlab-gtfs" / "rail"
+
+RED = "\033[31m"
+RESET = "\033[0m"
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -105,6 +113,27 @@ def unzip_into(zip_path: Path, dest_dir: Path) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path, "r") as zf:
         zf.extractall(dest_dir)
+
+
+# ---------------------------------------------------------------------------
+# Helper: resolve a stop id to its top-level station
+# ---------------------------------------------------------------------------
+
+
+def top_level_station(stop_id: str, parent_by_stop: dict[str, str]) -> str:
+    """Walk *stop_id*'s parent_station chain up to its top-level station id.
+
+    Guards against cycles in the parent_station data. Stops with no parent
+    resolve to themselves.
+    """
+    seen: set[str] = set()
+    current = stop_id
+    station = stop_id
+    while current and current not in seen:
+        seen.add(current)
+        station = current
+        current = parent_by_stop.get(current, "")
+    return station
 
 
 # ---------------------------------------------------------------------------
@@ -224,15 +253,18 @@ print("\n=== Step 4: Identify pathways in the pathways source ===")
 
 pathways_path = PATHWAYS_SOURCE_DIR / "pathways.txt"
 scoped_pathways = None
+skipped_pathways = None
 
 if not pathways_path.exists():
     print("    No pathways.txt found in the pathways source – skipping.")
 else:
     pathways_df = pd.read_csv(pathways_path, dtype=str).fillna("")
 
-    scoped_pathways = pathways_df[
-        pathways_df["from_stop_id"].isin(in_scope) & pathways_df["to_stop_id"].isin(in_scope)
-    ].reset_index(drop=True)
+    in_scope_mask = pathways_df["from_stop_id"].isin(in_scope) & pathways_df["to_stop_id"].isin(
+        in_scope
+    )
+    scoped_pathways = pathways_df[in_scope_mask].reset_index(drop=True)
+    skipped_pathways = pathways_df[~in_scope_mask]
 
     print(f"Found {len(scoped_pathways)} pathways in scope (out of {len(pathways_df)} total):\n")
     print(
@@ -295,10 +327,9 @@ existing_mask = scoped_stops_aligned.index.isin(target_stops_df.index)
 n_updated = existing_mask.sum()
 n_added = (~existing_mask).sum()
 print(f"  Overwriting {n_updated} existing stop(s), adding {n_added} new stop(s).")
-target_stops_df = pd.concat([
-    target_stops_df[~target_stops_df.index.isin(scoped_stops_aligned.index)],
-    scoped_stops_aligned
-])
+target_stops_df = pd.concat(
+    [target_stops_df[~target_stops_df.index.isin(scoped_stops_aligned.index)], scoped_stops_aligned]
+)
 
 # Remove stops that are children of INCLUDED_STOPS in the target but that don't
 # exist in the pathways source (keyed on stop_id). Stops that are still
@@ -420,3 +451,37 @@ print(
     f" → {CURRENT_RAIL_DIR.relative_to(PROJECT_ROOT)}"
 )
 print("\nDone.")
+
+# ---------------------------------------------------------------------------
+# Final warning: stations in the pathways source skipped by the allowlist
+# ---------------------------------------------------------------------------
+
+if skipped_pathways is not None and not skipped_pathways.empty:
+    included = set(INCLUDED_STOPS)
+    parent_by_stop = dict(zip(stops_df["stop_id"], stops_df["parent_station"]))
+    stop_names = dict(zip(stops_df["stop_id"], stops_df["stop_name"]))
+
+    skipped_by_station: dict[str, int] = {}
+    for from_stop, to_stop in zip(skipped_pathways["from_stop_id"], skipped_pathways["to_stop_id"]):
+        from_station = top_level_station(from_stop, parent_by_stop)
+        to_station = top_level_station(to_stop, parent_by_stop)
+        # Pathways are normally intra-station; only fall back to the to-side
+        # station when the from-side station is allowlisted.
+        station = from_station if from_station not in included else to_station
+        if station not in included:
+            skipped_by_station[station] = skipped_by_station.get(station, 0) + 1
+
+    if skipped_by_station:
+        lines = [
+            f"⚠️  WARNING: the pathways source contains pathways for {len(skipped_by_station)} "
+            "station(s) not listed in [pathways] included_stops (gtfs-config.toml) - "
+            f"{sum(skipped_by_station.values())} pathway(s) were NOT merged:",
+            "",
+        ]
+        for station in sorted(skipped_by_station):
+            name = stop_names.get(station, "")
+            label = f"{station} ({name})" if name else station
+            lines.append(f"    - {label} - {skipped_by_station[station]} pathway(s) skipped")
+        lines.append("")
+        lines.append("    Add these station ids to included_stops to merge their pathways.")
+        print("\n" + RED + "\n".join(lines) + RESET)
