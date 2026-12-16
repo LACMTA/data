@@ -146,15 +146,18 @@ uv run poe manual-bus-update
 
 ### `merge-rail-pathways`
 
-Merges GTFS pathways data (`pathways.txt`, `levels.txt`, and related stops from `stops.txt`) from one GTFS feed into another. The set of stations to include is controlled by `included_stops` in `gtfs-config.toml`. Requires `--pathways-source` and `--gtfs-target` arguments:
+Merges GTFS pathways data (`pathways.txt`, `levels.txt`, and related stops from `stops.txt`) from one GTFS feed into another. The set of stations to include is controlled by `included_stops` in `gtfs-config.toml`.
 
-| Argument            | Values    | Description                                                           |
+> This will **only** merge in data from stations enumerated in `gtfs_config.toml` under `pathways.included_stops` -- ensure this list is updated if the incoming pathways includes stations not already enumerated in that list.
+
+Requires `--pathways-source` and `--gtfs-target` arguments:
+| Argument | Values | Description |
 | ------------------- | --------- | --------------------------------------------------------------------- |
 | `--pathways-source` | `current` | Use `gtfs-unzipped/current/gtfs_rail/` as the source of pathways data |
-|                     | `prompt`  | Prompt for a path to a GTFS `.zip` archive                            |
-| `--gtfs-target`     | `current` | Merge pathways into `gtfs-unzipped/current/gtfs_rail/`                |
-|                     | `gitlab`  | Fetch the latest rail GTFS from GitLab and merge pathways into it     |
-|                     | `prompt`  | Prompt for a path to a GTFS `.zip` archive to merge pathways into     |
+| | `prompt` | Prompt for a path to a GTFS `.zip` archive |
+| `--gtfs-target` | `current` | Merge pathways into `gtfs-unzipped/current/gtfs_rail/` |
+| | `gitlab` | Fetch the latest rail GTFS from GitLab and merge pathways into it |
+| | `prompt` | Prompt for a path to a GTFS `.zip` archive to merge pathways into |
 
 ```bash
 uv run poe merge-rail-pathways --pathways-source <source> --gtfs-target <target>
